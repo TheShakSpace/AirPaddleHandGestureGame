@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>AirPaddle - Hand Gesture Game</title>
+<style>
+  html, body {
+    height: 100vh;
+    margin: 0;
+    overflow: hidden;
+  }
+  body {
+    background-image: url('new bg .gif');
+    background-size: cover;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-attachment: fixed;
+    color: white;
+    font-family: 'Segoe UI', sans-serif;
+    text-align: center;
+  }
+  #gameCanvas {
+    background-color: rgba(0,0,0,0.5);
+    background-size: cover;
+    opacity:0.4;
+    display: block;
+    margin: 0 auto;
+    border: 2px solid #00eaff;
+    border-radius: 10px;
+    z-index: 9999;
+  }
+  #camera, #overlay {
+    position: fixed;
+    right: 10px;
+    bottom: 10px;
+    width: 400px;
+    height: 300px;
+    transform: scaleX(-1);
+    border-radius: 10px;
+    border: 1px solid #00eaff;
+  }
+  #overlay {
+    pointer-events: none;
+  }
+  #info {
+    position: fixed;
+    top: 10px;
+    width: 100%;
+    text-align: center;
+    font-size: 16px;
+  }
+</style>
+</head>
+<body>
+<div id="info">✊ Fist = Start/Pause | 🖐 Move Hand = Move Paddle</div>
+<canvas id="gameCanvas" width="800" height="500"></canvas>
+<video id="camera" autoplay playsinline></video>
+<canvas id="overlay"></canvas>
+
+<!-- Mediapipe Libraries -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.min.js"></script>
+
+<script>
+const video = document.getElementById('camera');
+const overlay = document.getElementById('overlay');
+const octx = overlay.getContext('2d');
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let gameRunning = false;
+let paddleX = canvas.width / 2 - 50;
+let paddleWidth = 100, paddleHeight = 15;
+let ballX = canvas.width / 2, ballY = canvas.height / 2, ballDX = 4, ballDY = -4, ballRadius = 10;
+let score = 0;
+let batmanImage = new Image();
+batmanImage.src = 'batman.png';
+let busImage = new Image();
+busImage.src = 'bus.png';
+
+// --- Game Draw Functions ---
+function drawPaddle() {
+  ctx.fillStyle = "#00eaff";
+  ctx.fillRect(paddleX, canvas.height - paddleHeight - 10, paddleWidth, paddleHeight);
+}
+function drawBall() {
+  ctx.filter = 'brightness(4.0)';
+  ctx.drawImage(batmanImage, ballX - ballRadius * 8, ballY - ballRadius * 8, ballRadius * 16, ballRadius * 16);
+  ctx.filter = 'none';
+}
+function drawScore() {
+  ctx.font = "18px Segoe UI";
+  ctx.fillText("Score: " + score, 10, 20);
+}
+function drawGame() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  drawBall();
+  drawPaddle();
+  drawScore();
+
+  if (gameRunning) {
+    ballX += ballDX;
+    ballY += ballDY;
+    if (ballX + ballDX > canvas.width - ballRadius || ballX + ballDX < ballRadius) ballDX = -ballDX;
+    if (ballY + ballDY < ballRadius) ballDY = -ballDY;
+    else if (ballY + ballDY > canvas.height - ballRadius - paddleHeight - 10 &&
+             ballX > paddleX && ballX < paddleX + paddleWidth) {
+      ballDY = -ballDY;
+      score++;
+    } else if (ballY + ballDY > canvas.height - ballRadius) {
+      resetGame();
+    }
+  }
+  requestAnimationFrame(drawGame);
+}
+function resetGame() {
+  gameRunning = false;
+  score = 0;
+  ballX = canvas.width / 2;
+  ballY = canvas.height / 2;
+  ballDX = 4;
+  ballDY = -4;
+}
+
+// --- MediaPipe Setup ---
+const hands = new Hands({
+  locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+hands.setOptions({
+  maxNumHands: 1,
+  modelComplexity: 1,
+  minDetectionConfidence: 0.6,
+  minTrackingConfidence: 0.6
+});
+hands.onResults(onResults);
+
+async function startCam() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+  video.srcObject = stream;
+  overlay.width = video.videoWidth = 320;
+  overlay.height = video.videoHeight = 240;
+
+  const camera = new Camera(video, {
+    onFrame: async () => { await hands.send({ image: video }); },
+    width: 320, height: 240
+  });
+  camera.start();
+}
+startCam();
+
+function recognizeGesture(landmarks) {
+  if (!landmarks) return "none";
+  const y = (i) => landmarks[i].y;
+  const isFingerUp = (tip, pip) => y(tip) < y(pip);
+
+  // Fist: all fingers curled
+  const indexDown = !isFingerUp(8, 6);
+  const middleDown = !isFingerUp(12, 10);
+  const ringDown = !isFingerUp(16, 14);
+  const pinkyDown = !isFingerUp(20, 18);
+
+  if (indexDown && middleDown && ringDown && pinkyDown) return "fist";
+
+  // Open hand: palm open
+  const indexUp = isFingerUp(8, 6);
+  const middleUp = isFingerUp(12, 10);
+  const ringUp = isFingerUp(16, 14);
+  const pinkyUp = isFingerUp(20, 18);
+
+  if (indexUp && middleUp && ringUp && pinkyUp) return "open";
+
+  return "none";
+}
+
+function onResults(results) {
+  octx.clearRect(0, 0, overlay.width, overlay.height);
+
+  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+    const landmarks = results.multiHandLandmarks[0];
+    drawConnectors(octx, landmarks, HAND_CONNECTIONS, { color: '#00eaff', lineWidth: 2 });
+    drawLandmarks(octx, landmarks, { color: '#ff0000', lineWidth: 1 });
+
+    const gesture = recognizeGesture(landmarks);
+    if (gesture === "fist") {
+      gameRunning = !gameRunning;
+    } else if (gesture === "open") {
+      const handX = landmarks[9].x * canvas.width; // Wrist x
+      paddleX = Math.max(0, Math.min(canvas.width - paddleWidth, handX - paddleWidth / 2));
+    }
+  }
+}
+
+// Start the game loop
+drawGame();
+</script>
+</body>
+</html>
